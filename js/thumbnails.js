@@ -16,6 +16,7 @@ export function createThumbnails(notice) {
     const previous = new Map();
     const images = new Map();
     const requestedAt = new Map();
+    const invalidation = new Map();
     let piOffset = 0;
     let boxOffset = 0;
 
@@ -84,7 +85,17 @@ export function createThumbnails(notice) {
     }
 
     function bind(entries) {
+        const oldCards = cards;
         cards = new Map(entries.map(card => [keyOf(card.target), card]));
+        for (const key of oldCards.keys()) {
+            if (!cards.has(key)) invalidation.set(key, (invalidation.get(key) || 0) + 1);
+        }
+        for (const [key, card] of cards) {
+            if (!card.eligible) {
+                previous.delete(key);
+                invalidation.set(key, (invalidation.get(key) || 0) + 1);
+            }
+        }
         for (const key of previous.keys()) if (!cards.has(key)) previous.delete(key);
         prune();
         notice.textContent = "";
@@ -121,6 +132,12 @@ export function createThumbnails(notice) {
             if (boxList.length) boxOffset = (boxOffset + boxCount) % boxList.length;
         }
         if (!selected.length) return { empty: true };
+        const selectedEpoch = new Map(selected.map(card => [keyOf(card.target), invalidation.get(keyOf(card.target)) || 0]));
+        const currentCard = card => {
+            const key = keyOf(card.target);
+            const current = cards.get(key);
+            return current?.eligible && selectedEpoch.get(key) === (invalidation.get(key) || 0) ? current : null;
+        };
         if (eligible.length > 10) notice.textContent = "Se solicitan hasta 10 destinos por turno, alternando Pi y cajas.";
         const deadline = performance.now() + 30000;
         let pending = new Set(selected);
@@ -141,8 +158,10 @@ export function createThumbnails(notice) {
             const rateLimited = error.status === 429;
             if (unavailable) notice.textContent = "Miniaturas temporalmente no disponibles.";
             if (rateLimited) notice.textContent = "Límite de 90 s activo; no se creó una captura duplicada.";
-            for (const card of affected) draw(card,
-                unavailable ? "" : rateLimited ? "Siguiente actualización en hasta 90 s" : labels.FAILED);
+            for (const card of affected) {
+                const current = currentCard(card);
+                if (current) draw(current, unavailable ? "" : rateLimited ? "Siguiente actualización en hasta 90 s" : labels.FAILED);
+            }
         }
 
         async function apply(batch) {
@@ -173,9 +192,17 @@ export function createThumbnails(notice) {
                                 time: capture.captured_at_ms ?? capture.received_at_ms ?? Date.now() };
                             images.set(id, image);
                         }
-                        group.forEach(card => previous.set(keyOf(card.target), image));
+                        group.forEach(card => {
+                            const current = currentCard(card);
+                            if (current) previous.set(keyOf(current.target), image);
+                        });
                     }
-                    group.forEach(card => draw(card, labels[state] ?? labels.FAILED));
+                    group.forEach(card => {
+                        const current = currentCard(card);
+                        if (!current) return;
+                        if (state === "INVALIDATED") previous.delete(keyOf(current.target));
+                        draw(current, labels[state] ?? labels.FAILED);
+                    });
                 } catch (error) {
                     failure(error, group);
                 }

@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const code = (await readFile(new URL('../js/thumbnails.js', import.meta.url), 'utf8'))
+    .replace('import { getAccessToken } from "./session.js";', 'const getAccessToken = () => "test";');
+const { createThumbnails } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+const target = { kind: 'native_box', device_uuid: 'native', source_id: 1 };
+function node() { return { children: [], replaceChildren() { this.children = []; }, append(n) { this.children.push(n); } }; }
+function card(eligible) { return { target, eligible, alias: 'Caja 1', node: node() }; }
+globalThis.document = { createElement: tag => ({ tag }) };
+globalThis.sessionStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
+globalThis.URL.createObjectURL = () => 'blob:test';
+globalThis.URL.revokeObjectURL = () => {};
+const batch = { batch_id: 'batch', created_at: new Date().toISOString(), targets: [{ ...target, capture_id: 'id' }], captures: [{ capture_id: 'id', state: 'READY' }] };
+function mockFetch(image) {
+    globalThis.fetch = async url => url.endsWith('/image') ? image() : new Response(JSON.stringify(batch), { status: 200 });
+}
+const jpeg = () => new Response(new Blob(['jpeg'], { type: 'image/jpeg' }), { status: 200 });
+
+test('elimina la imagen en cuanto la caja queda libre', async () => {
+    const thumbs = createThumbnails({ textContent: '' });
+    const busy = card(true);
+    thumbs.bind([busy]);
+    mockFetch(async () => jpeg());
+    await thumbs.refresh(thumbs.begin());
+    assert.equal(busy.node.children[0].tag, 'img');
+    const free = card(false);
+    thumbs.bind([free]);
+    assert.equal(free.node.children.some(child => child.tag === 'img'), false);
+    assert.equal(free.node.children[0].textContent, 'Sin miniatura');
+    thumbs.dispose();
+});
+
+test('una captura que llega tarde no reaparece tras liberar la caja', async () => {
+    const thumbs = createThumbnails({ textContent: '' });
+    const busy = card(true);
+    thumbs.bind([busy]);
+    let release, requested;
+    const started = new Promise(resolve => { requested = resolve; });
+    mockFetch(() => { requested(); return new Promise(resolve => { release = resolve; }); });
+    const work = thumbs.refresh(thumbs.begin());
+    await started;
+    const free = card(false);
+    thumbs.bind([free]);
+    release(jpeg());
+    await work;
+    const freeAgain = card(false);
+    thumbs.bind([freeAgain]);
+    assert.equal(freeAgain.node.children.some(child => child.tag === 'img'), false);
+    thumbs.dispose();
+});
