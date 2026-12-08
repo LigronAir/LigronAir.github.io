@@ -76,7 +76,8 @@ function devicesWithCurrentPresence(devices, now = Date.now()) {
 }
 
 function renderCurrentCatalog() {
-    const devices = devicesWithCurrentPresence(lastDevices);
+    const now = Date.now();
+    const devices = devicesWithCurrentPresence(lastDevices, now);
     renderPis(devices);
     renderNatives(devices);
     bindThumbnails(devices);
@@ -84,7 +85,7 @@ function renderCurrentCatalog() {
     const nextExpiry = lastDevices
         .filter(device => String(device?.estado || "").toUpperCase() === "ONLINE")
         .map(device => deviceLastSeenMs(device) + PRESENCE_WINDOW_MS)
-        .filter(Number.isFinite)
+        .filter(expiry => Number.isFinite(expiry) && expiry > now)
         .reduce((earliest, value) => Math.min(earliest, value), Number.POSITIVE_INFINITY);
     if (Number.isFinite(nextExpiry)) {
         presenceExpiryTimer = setTimeout(renderCurrentCatalog, Math.max(250, nextExpiry - Date.now() + 25));
