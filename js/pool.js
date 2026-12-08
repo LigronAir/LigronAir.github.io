@@ -6,11 +6,11 @@
 import { getAccessToken, getUser } from "./session.js";
 import { loadDevices } from "./deviceApi.js";
 
-import { createThumbnails } from "./thumbnails.js?v=R24112026_0257";
+import { createThumbnails } from "./thumbnails.js?v=R08122026_1224";
 
 const thumbnails = createThumbnails(document.getElementById("thumbnailNotice"));
 const preview = '<div class="pool-preview">Sin miniatura</div>';
-const LIVE_PREVIEW_INTERVAL_MS = 120_000;
+const LIVE_PREVIEW_INTERVAL_MS = 90_000;
 let livePreviewTimer;
 let lastLivePreviewAt = 0;
 let presenceSocket;
@@ -297,7 +297,10 @@ function bindThumbnails(devices) {
         const uuid = via.dataset.nativeUuid;
         const source = Number(via.dataset.sourceId);
         if (!Number.isSafeInteger(source) || source < 0) continue;
-        entries.push({ target: { kind: "native_box", device_uuid: uuid, source_id: source }, alias: catalog.get(uuid)?.alias || "LigronAir Native",
+        const device = catalog.get(uuid);
+        const receiver = (device?.srt_receiver_list || []).find(item => Number(item.source_id) === source);
+        const boxAlias = String(receiver?.name || `VÍA ${source}`).trim();
+        entries.push({ target: { kind: "native_box", device_uuid: uuid, source_id: source }, alias: `${device?.alias || "LigronAir Native"} · ${boxAlias}`,
             node: via.querySelector(".pool-preview"), eligible: available(catalog.get(uuid)) && via.classList.contains("busy") });
     }
     thumbnails.bind(entries);
@@ -355,7 +358,7 @@ function connectPresenceEvents() {
                 // temporizador ni convertir cada heartbeat en lectura D1.
                 if (wasOffline) queueStatusRefresh(message.data?.device_uuid);
             }
-        } catch { /* mensaje inválido: se reconcilia con el ciclo de 120 s */ }
+        } catch { /* mensaje inválido: se reconcilia con el ciclo de 90 s */ }
     };
     presenceSocket.onclose = () => {
         presenceSocket = undefined;
@@ -403,14 +406,14 @@ async function refresh(manual = false, live = false, changedDeviceUuid = "") {
             else if (resumed?.missing) {
                 // Primera entrada al Pool: pedir una única fotografía. Si no
                 // hay Pi presente, el WebSocket despertará esta vista cuando
-                // una Pi confirme su estado; el ciclo de 120 s es respaldo.
+                // una Pi confirme su estado; el ciclo de 90 s es respaldo.
                 lastLivePreviewAt = Date.now();
                 void thumbnails.refresh(signal);
             }
         }
         setNotice(live
-            ? `Vista en directo activa · siguiente miniatura en 120 s · ${devices.length} equipos.`
-            : `Fotografía cargada: ${devices.length} equipos. Vista en directo cada 120 s mientras Pool esté visible.`, "success");
+            ? `Vista en directo activa · siguiente miniatura en 90 s · ${devices.length} equipos.`
+            : `Fotografía cargada: ${devices.length} equipos. Vista en directo cada 90 s mientras Pool esté visible.`, "success");
     } catch (error) {
         if (signal.aborted) return;
         thumbnails.redraw();

@@ -3,7 +3,7 @@ import { getAccessToken } from "./session.js";
 const base = "https://api.ligronair.tv/api/v1/thumbnails";
 const keyOf = t => JSON.stringify([t.kind, t.device_uuid, t.source_id ?? null]);
 const batchStorageKey = "ligronPoolThumbnailBatch";
-const THUMBNAIL_INTERVAL_MS = 120_000;
+const THUMBNAIL_INTERVAL_MS = 90_000;
 const labels = {
     PENDING: "Pendiente", FAILED: "Captura fallida", EXPIRED: "Captura caducada",
     INVALIDATED: "Captura invalidada", READY: ""
@@ -16,6 +16,8 @@ export function createThumbnails(notice) {
     const previous = new Map();
     const images = new Map();
     const requestedAt = new Map();
+    let piOffset = 0;
+    let boxOffset = 0;
 
     function savedBatch() {
         let value;
@@ -60,11 +62,11 @@ export function createThumbnails(notice) {
         if (image) {
             const img = document.createElement("img");
             img.src = image.url;
-            img.alt = "Miniatura de " + image.origin;
+            img.alt = "Miniatura de " + card.alias;
             img.draggable = false;
             node.append(img);
             const seconds = Math.max(0, Math.floor((Date.now() - image.time) / 1000));
-            lines.push(image.origin, new Date(image.time).toLocaleTimeString() + " · hace " + seconds + " s");
+            lines.push(card.alias, new Date(image.time).toLocaleTimeString() + " · hace " + seconds + " s");
         } else if (!status) {
             lines.push("Sin miniatura");
         }
@@ -97,9 +99,29 @@ export function createThumbnails(notice) {
         const eligible = [...cards.values()].filter(card => card.eligible &&
             (!deviceUuid || card.target.device_uuid === deviceUuid) &&
             (resume || now - (requestedAt.get(keyOf(card.target)) || 0) >= THUMBNAIL_INTERVAL_MS));
-        const selected = eligible.slice(0, 10);
+        // Alternar Pi y cajas evita que diez Pi ocupen siempre todo el lote.
+        // El límite global y el intervalo por destino siguen siendo los del
+        // servicio; no se crean capturas adicionales por esta selección.
+        const piList = eligible.filter(card => card.target.kind === "pi");
+        const boxList = eligible.filter(card => card.target.kind === "native_box");
+        const rotate = (list, offset) => list.length
+            ? [...list.slice(offset % list.length), ...list.slice(0, offset % list.length)] : [];
+        const pis = rotate(piList, piOffset);
+        const boxes = rotate(boxList, boxOffset);
+        const selected = [];
+        let piCount = 0;
+        let boxCount = 0;
+        while (selected.length < 10 && (pis.length || boxes.length)) {
+            if (pis.length) { selected.push(pis.shift()); piCount++; }
+            if (selected.length < 10 && boxes.length) { selected.push(boxes.shift()); boxCount++; }
+        }
+        if (resume) selected.splice(0, selected.length, ...eligible);
+        else {
+            if (piList.length) piOffset = (piOffset + piCount) % piList.length;
+            if (boxList.length) boxOffset = (boxOffset + boxCount) % boxList.length;
+        }
         if (!selected.length) return { empty: true };
-        if (eligible.length > 10) notice.textContent = "Se solicitan los primeros 10 destinos disponibles.";
+        if (eligible.length > 10) notice.textContent = "Se solicitan hasta 10 destinos por turno, alternando Pi y cajas.";
         const deadline = performance.now() + 30000;
         let pending = new Set(selected);
         if (!resume) selected.forEach(card => draw(card, labels.PENDING));
@@ -118,9 +140,9 @@ export function createThumbnails(notice) {
             const unavailable = error.status === 503;
             const rateLimited = error.status === 429;
             if (unavailable) notice.textContent = "Miniaturas temporalmente no disponibles.";
-            if (rateLimited) notice.textContent = "Límite de 120 s activo; no se creó una captura duplicada.";
+            if (rateLimited) notice.textContent = "Límite de 90 s activo; no se creó una captura duplicada.";
             for (const card of affected) draw(card,
-                unavailable ? "" : rateLimited ? "Siguiente actualización en hasta 120 s" : labels.FAILED);
+                unavailable ? "" : rateLimited ? "Siguiente actualización en hasta 90 s" : labels.FAILED);
         }
 
         async function apply(batch) {
