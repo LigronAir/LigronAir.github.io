@@ -6,12 +6,21 @@ const code = (await readFile(new URL('../js/thumbnails.js', import.meta.url), 'u
     .replace('import { getAccessToken } from "./session.js";', 'const getAccessToken = () => "test";');
 const { createThumbnails } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 const target = { kind: 'native_box', device_uuid: 'native', source_id: 1 };
-function node() { return { children: [], replaceChildren() { this.children = []; }, append(n) { this.children.push(n); } }; }
+function node() { return { children: [], replaceChildren(...children) { this.children = children; }, append(n) { this.children.push(n); } }; }
 function card(eligible) { return { target, eligible, alias: 'Caja 1', node: node() }; }
-globalThis.document = { createElement: tag => ({ tag }) };
+let imageLoad = image => queueMicrotask(() => image.onload?.());
+globalThis.document = { createElement: tag => {
+    const element = { tag };
+    if (tag === 'img') Object.defineProperty(element, 'src', {
+        get() { return this.value; }, set(value) { this.value = value; imageLoad(this); }
+    });
+    return element;
+} };
 globalThis.sessionStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
-globalThis.URL.createObjectURL = () => 'blob:test';
-globalThis.URL.revokeObjectURL = () => {};
+let blobCounter = 0;
+const revoked = [];
+globalThis.URL.createObjectURL = () => 'blob:test-' + ++blobCounter;
+globalThis.URL.revokeObjectURL = url => revoked.push(url);
 const batch = { batch_id: 'batch', created_at: new Date().toISOString(), targets: [{ ...target, capture_id: 'id' }], captures: [{ capture_id: 'id', state: 'READY' }] };
 function mockFetch(image) {
     globalThis.fetch = async url => url.endsWith('/image') ? image() : new Response(JSON.stringify(batch), { status: 200 });
@@ -75,4 +84,57 @@ test('reutiliza una captura reciente y solicita las cajas restantes tras un 429'
     assert.equal(second.node.children[0].tag, 'img');
     assert.equal(posts, 2);
     thumbs.dispose();
+});
+
+test('mantiene el fotograma anterior hasta que el navegador carga el siguiente', async () => {
+    const thumbs = createThumbnails({ textContent: '' });
+    const active = card(true);
+    thumbs.bind([active]);
+    let batchNumber = 0;
+    globalThis.fetch = async url => {
+        if (url.endsWith('/image')) return jpeg();
+        const id = 'image-' + ++batchNumber;
+        return new Response(JSON.stringify({ batch_id: id, created_at: new Date().toISOString(),
+            targets: [{ ...target, capture_id: id }], captures: [{ capture_id: id, state: 'READY' }] }));
+    };
+    await thumbs.refresh(thumbs.begin());
+    const first = active.node.children[0];
+    assert.equal(first.tag, 'img');
+    let secondImage;
+    imageLoad = image => { secondImage = image; };
+    const now = Date.now;
+    Date.now = () => now() + 91000;
+    try {
+        await thumbs.refresh(thumbs.begin());
+        assert.equal(active.node.children[0], first);
+        assert.equal(revoked.includes(first.src), false);
+        assert.ok(secondImage);
+        secondImage.onload();
+        assert.equal(active.node.children[0], secondImage);
+        assert.equal(revoked.includes(first.src), true);
+    } finally {
+        Date.now = now;
+        imageLoad = image => queueMicrotask(() => image.onload?.());
+        thumbs.dispose();
+    }
+});
+
+test('una imagen que se termina de cargar no resucita una caja ya liberada', async () => {
+    const thumbs = createThumbnails({ textContent: '' });
+    const busy = card(true);
+    thumbs.bind([busy]);
+    let loading;
+    imageLoad = image => { loading = image; };
+    mockFetch(async () => jpeg());
+    try {
+        await thumbs.refresh(thumbs.begin());
+        assert.ok(loading);
+        const free = card(false);
+        thumbs.bind([free]);
+        loading.onload();
+        assert.equal(free.node.children.some(child => child.tag === 'img'), false);
+    } finally {
+        imageLoad = image => queueMicrotask(() => image.onload?.());
+        thumbs.dispose();
+    }
 });

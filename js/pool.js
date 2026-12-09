@@ -7,7 +7,7 @@ import { getAccessToken, getUser } from "./session.js";
 import { loadDevices } from "./deviceApi.js?v=R09122026_0132";
 import { markSnapshotPresence, markHeartbeat, parseLinkTime, receiverLabel } from "./presence.js?v=R09122026_0132";
 
-import { createThumbnails } from "./thumbnails.js?v=R09122026_0110";
+import { createThumbnails } from "./thumbnails.js?v=R09122026_0142";
 
 const thumbnails = createThumbnails(document.getElementById("thumbnailNotice"));
 const preview = '<div class="pool-preview">Sin miniatura</div>';
@@ -21,6 +21,8 @@ let pendingChangedDevice = "";
 let pendingChangedTimer;
 let presenceExpiryTimer;
 let lastDevices = [];
+let lastPiRenderSignature = null;
+let lastNativeRenderSignature = null;
 const PRESENCE_WINDOW_MS = 75_000;
 const available = device => ["ONLINE", "BUSY"].includes(String(device.estado).toUpperCase());
 
@@ -130,6 +132,9 @@ function piRoute(device) {
 
 function renderPis(devices) {
     const pis = devices.filter(isPi);
+    const signature = JSON.stringify(pis.map(pi => [pi.uuid, pi.alias, present(pi), piRoute(pi), piTelemetry(pi)]));
+    if (signature === lastPiRenderSignature) return;
+    lastPiRenderSignature = signature;
     piCount.textContent = String(pis.length);
     if (!pis.length) {
         piList.innerHTML = '<div class="pool-empty">No hay LigronPi registradas en esta cuenta.</div>';
@@ -152,7 +157,7 @@ function renderPis(devices) {
 
     piList.querySelectorAll("[draggable='true']").forEach((card) => {
         card.addEventListener("dragstart", (event) => {
-            draggedPi = pis.find((pi) => pi.uuid === card.dataset.piUuid) || null;
+            draggedPi = devicesWithCurrentPresence(lastDevices).find((pi) => pi.uuid === card.dataset.piUuid && present(pi)) || null;
             if (!draggedPi) return;
             card.classList.add("dragging");
             event.dataTransfer.effectAllowed = "copy";
@@ -177,6 +182,13 @@ function receiverOwner(receiver, status) {
 function renderNatives(devices) {
     const expanded = new Set([...nativeList.querySelectorAll(".open")].map(card => card.dataset.nativeCard));
     const natives = devices.filter(isNative);
+    const signature = JSON.stringify(natives.map(native => [native.uuid, native.alias, present(native),
+        native.srt_receivers?.free, (Array.isArray(native.srt_receiver_list) ? native.srt_receiver_list : []).map(receiver => [
+            receiver.source_id, receiver.name, receiver.state, receiver.port, receiver.mode,
+            receiver.reserved_by_alias, receiver.reserved_by, receiver.host
+        ])]));
+    if (signature === lastNativeRenderSignature) return;
+    lastNativeRenderSignature = signature;
     nativeCount.textContent = String(natives.length);
     if (!natives.length) {
         nativeList.innerHTML = '<div class="pool-empty">No hay LigronAir Native registrados en esta cuenta.</div>';
@@ -231,7 +243,7 @@ function renderNatives(devices) {
             via.classList.remove("drop-target");
             const pi = draggedPi;
             if (!pi) return;
-            const native = devices.find((item) => item.uuid === via.dataset.nativeUuid);
+            const native = devicesWithCurrentPresence(lastDevices).find((item) => item.uuid === via.dataset.nativeUuid);
             const receiver = (native?.srt_receiver_list || []).find(
                 (item) => Number(item.source_id) === Number(via.dataset.sourceId)
             );

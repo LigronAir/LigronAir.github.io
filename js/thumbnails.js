@@ -14,6 +14,9 @@ export function createThumbnails(notice) {
     let timer;
     let cards = new Map();
     const previous = new Map();
+    // Una imagen mostrada conserva su URL hasta que la siguiente esté lista.
+    const displayed = new Map();
+    const renderStates = new WeakMap();
     const images = new Map();
     const requestedAt = new Map();
     const invalidation = new Map();
@@ -47,7 +50,7 @@ export function createThumbnails(notice) {
     }
 
     function prune() {
-        const used = new Set(previous.values());
+        const used = new Set([...previous.values(), ...displayed.values()]);
         for (const [id, image] of images) {
             if (used.has(image)) continue;
             URL.revokeObjectURL(image.url);
@@ -56,25 +59,62 @@ export function createThumbnails(notice) {
     }
 
     function draw(card, status = "") {
-        const image = previous.get(keyOf(card.target));
+        const key = keyOf(card.target);
+        const image = previous.get(key);
         const lines = [];
         const node = card.node;
-        node.replaceChildren();
         if (image) {
-            const img = document.createElement("img");
-            img.src = image.url;
-            img.alt = "Miniatura de " + card.alias;
-            img.draggable = false;
-            node.append(img);
             const seconds = Math.max(0, Math.floor((Date.now() - image.time) / 1000));
             lines.push(card.alias, new Date(image.time).toLocaleTimeString() + " · hace " + seconds + " s");
         } else if (!status) {
             lines.push("Sin miniatura");
         }
         if (status) lines.push(status);
-        const caption = document.createElement("span");
-        caption.textContent = lines.join(" · ");
-        node.append(caption);
+        let state = renderStates.get(node);
+        if (!state) {
+            state = { image: null, pending: null, token: 0, caption: document.createElement("span") };
+            renderStates.set(node, state);
+        }
+        state.caption.textContent = lines.join(" · ");
+        if (!image) {
+            ++state.token;
+            state.image = null;
+            state.pending = null;
+            displayed.delete(key);
+            node.replaceChildren(state.caption);
+            prune();
+            return;
+        }
+        if (state.image === image) {
+            if (state.pending && state.pending !== image) { ++state.token; state.pending = null; }
+            return;
+        }
+        if (state.pending === image) return;
+
+        const token = ++state.token;
+        state.pending = image;
+        const img = document.createElement("img");
+        img.alt = "Miniatura de " + card.alias;
+        img.draggable = false;
+        img.onload = () => {
+            if (state.token !== token || cards.get(key)?.node !== node || previous.get(key) !== image) return;
+            state.image = image;
+            state.pending = null;
+            displayed.set(key, image);
+            node.replaceChildren(img, state.caption);
+            prune();
+        };
+        img.onerror = () => {
+            if (state.token !== token || cards.get(key)?.node !== node || previous.get(key) !== image) return;
+            state.pending = null;
+            if (state.image) previous.set(key, state.image); else previous.delete(key);
+            state.caption.textContent = "No se pudo cargar la nueva miniatura";
+            if (!state.image) node.replaceChildren(state.caption);
+            prune();
+        };
+        // Mantener el fotograma anterior mientras el navegador prepara el nuevo.
+        if (!state.image) node.replaceChildren(state.caption);
+        img.src = image.url;
     }
 
     function begin() {
@@ -88,18 +128,27 @@ export function createThumbnails(notice) {
         const oldCards = cards;
         cards = new Map(entries.map(card => [keyOf(card.target), card]));
         for (const key of oldCards.keys()) {
-            if (!cards.has(key)) invalidation.set(key, (invalidation.get(key) || 0) + 1);
+            if (!cards.has(key)) {
+                invalidation.set(key, (invalidation.get(key) || 0) + 1);
+                displayed.delete(key);
+            }
         }
         for (const [key, card] of cards) {
+            if (oldCards.get(key)?.node !== card.node) displayed.delete(key);
             if (!card.eligible) {
                 previous.delete(key);
+                displayed.delete(key);
                 invalidation.set(key, (invalidation.get(key) || 0) + 1);
             }
         }
         for (const key of previous.keys()) if (!cards.has(key)) previous.delete(key);
         prune();
         notice.textContent = "";
-        cards.forEach(card => draw(card));
+        cards.forEach((card, key) => {
+            const old = oldCards.get(key);
+            if (old?.node === card.node && old.eligible === card.eligible && old.alias === card.alias) return;
+            draw(card);
+        });
     }
 
     async function refresh(signal, resume = false, deviceUuid = "") {
@@ -305,6 +354,7 @@ export function createThumbnails(notice) {
     function dispose() {
         begin();
         previous.clear();
+        displayed.clear();
         prune();
         cards.forEach(card => draw(card));
         cards.clear();
