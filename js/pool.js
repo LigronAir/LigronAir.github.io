@@ -4,8 +4,8 @@
 // ==========================================================
 
 import { getAccessToken, getUser } from "./session.js";
-import { loadDevices } from "./deviceApi.js?v=R09122026_0130";
-import { markSnapshotPresence, markHeartbeat, parseLinkTime, receiverLabel } from "./presence.js?v=R09122026_0130";
+import { loadDevices } from "./deviceApi.js?v=R09122026_0132";
+import { markSnapshotPresence, markHeartbeat, parseLinkTime, receiverLabel } from "./presence.js?v=R09122026_0132";
 
 import { createThumbnails } from "./thumbnails.js?v=R09122026_0110";
 
