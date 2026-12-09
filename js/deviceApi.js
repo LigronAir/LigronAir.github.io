@@ -69,6 +69,7 @@ export async function loadDevices() {
 
     return {
         devices: Array.isArray(result.devices) ? result.devices : [],
+        serverTimeMs: result.server_time_ms,
         routePlans: Array.isArray(result.route_plans) ? result.route_plans : []
     };
 

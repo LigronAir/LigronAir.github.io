@@ -4,7 +4,8 @@
 // ==========================================================
 
 import { getAccessToken, getUser } from "./session.js";
-import { loadDevices } from "./deviceApi.js";
+import { loadDevices } from "./deviceApi.js?v=R09122026_0130";
+import { markSnapshotPresence, markHeartbeat, parseLinkTime, receiverLabel } from "./presence.js?v=R09122026_0130";
 
 import { createThumbnails } from "./thumbnails.js?v=R09122026_0110";
 
@@ -57,10 +58,7 @@ function present(device) {
 }
 
 function deviceLastSeenMs(device) {
-    const value = String(device?.ultima_conexion || "").trim();
-    if (!value) return Number.NaN;
-    const normalized = value.includes("T") ? value : value.replace(" ", "T");
-    return Date.parse(/[zZ]|[+-]\d\d:\d\d$/.test(normalized) ? normalized : normalized + "Z");
+    return Number.isFinite(device?.poolSeenAtMs) ? device.poolSeenAtMs : parseLinkTime(device?.ultima_conexion);
 }
 
 function locallyPresent(device, now = Date.now()) {
@@ -196,7 +194,7 @@ function renderNatives(devices) {
             const owner = receiverOwner(receiver, state);
             return `
                 <div class="pool-via ${state.toLowerCase()}" data-native-uuid="${escapeHtml(native.uuid)}" data-source-id="${Number(receiver.source_id)}" data-droppable="${canDrop ? "true" : "false"}">
-                    <div class="pool-via-title"><span>${escapeHtml(receiver.name || `VÍA ${receiver.source_id}`)}</span><span class="pool-state ${state.toLowerCase()}">${escapeHtml(state)}</span></div>
+                    <div class="pool-via-title"><span>${escapeHtml(receiver.name || `VÍA ${receiver.source_id}`)}</span><span class="pool-state ${state.toLowerCase()}">${escapeHtml(receiverLabel(state))}</span></div>
                     ${preview}
                     <div class="pool-via-status">Puerto ${escapeHtml(receiver.port)} · ${escapeHtml(receiver.mode || "listener")}</div>
                     ${owner ? `<div class="pool-via-owner">${escapeHtml(owner)}</div>` : ""}
@@ -352,7 +350,7 @@ function connectPresenceEvents() {
             if (message.type === "pool.device.alive") {
                 const device = lastDevices.find(item => item.uuid === message.data?.device_uuid);
                 const wasOffline = device && !locallyPresent(device);
-                if (device) device.ultima_conexion = message.at || new Date().toISOString();
+                if (device) markHeartbeat(device);
                 renderCurrentCatalog();
                 // Tras una desconexión física la firma puede ser igual a la
                 // anterior. El regreso se reconcilia una vez, sin esperar al
@@ -385,9 +383,9 @@ async function refresh(manual = false, live = false, changedDeviceUuid = "") {
     refreshButton.disabled = true;
     try {
         setNotice("Leyendo una fotografía actual de Link…");
-        const { devices } = await loadDevices();
+        const { devices, serverTimeMs } = await loadDevices();
         if (signal.aborted) return;
-        lastDevices = devices;
+        lastDevices = markSnapshotPresence(devices, serverTimeMs);
         renderCurrentCatalog();
         if (manual) {
             lastLivePreviewAt = Date.now();
