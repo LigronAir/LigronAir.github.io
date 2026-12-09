@@ -50,3 +50,29 @@ test('una captura que llega tarde no reaparece tras liberar la caja', async () =
     assert.equal(freeAgain.node.children.some(child => child.tag === 'img'), false);
     thumbs.dispose();
 });
+
+test('reutiliza una captura reciente y solicita las cajas restantes tras un 429', async () => {
+    const thumbs = createThumbnails({ textContent: '' });
+    const first = card(true);
+    const second = { ...card(true), target: { ...target, source_id: 2 } };
+    thumbs.bind([first, second]);
+    let posts = 0;
+    globalThis.fetch = async (url, options = {}) => {
+        if (url.endsWith('/image')) return jpeg();
+        if (url.endsWith('/latest')) return new Response(JSON.stringify({
+            targets: [{ ...target, capture_id: 'shared' }],
+            captures: [{ capture_id: 'shared', state: 'READY', received_at_ms: Date.now() }]
+        }));
+        posts++;
+        if (posts === 1) return new Response('', { status: 429 });
+        assert.deepEqual(JSON.parse(options.body).targets, [second.target]);
+        return new Response(JSON.stringify({ batch_id: 'new', created_at: new Date().toISOString(),
+            targets: [{ ...second.target, capture_id: 'new-image' }],
+            captures: [{ capture_id: 'new-image', state: 'READY' }] }));
+    };
+    await thumbs.refresh(thumbs.begin());
+    assert.equal(first.node.children[0].tag, 'img');
+    assert.equal(second.node.children[0].tag, 'img');
+    assert.equal(posts, 2);
+    thumbs.dispose();
+});

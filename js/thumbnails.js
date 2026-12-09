@@ -164,10 +164,10 @@ export function createThumbnails(notice) {
             }
         }
 
-        async function apply(batch) {
+        async function apply(batch, targetSet = pending) {
             const targets = new Map(batch.targets.map(t => [keyOf(t), t.capture_id]));
             const groups = new Map();
-            for (const card of pending) {
+            for (const card of targetSet) {
                 const id = targets.get(keyOf(card.target));
                 if (!groups.has(id)) groups.set(id, []);
                 groups.get(id).push(card);
@@ -176,7 +176,7 @@ export function createThumbnails(notice) {
                 const capture = batch.captures.find(item => item.capture_id === id);
                 const state = capture?.state;
                 if (state === "PENDING") return;
-                group.forEach(card => pending.delete(card));
+                group.forEach(card => targetSet.delete(card));
                 try {
                     if (state === "READY") {
                         let image = images.get(id);
@@ -208,6 +208,46 @@ export function createThumbnails(notice) {
                 }
             }));
             if (!signal.aborted) prune();
+        }
+
+        async function reuseRecent() {
+            const body = JSON.stringify({ targets: selected.map(card => card.target) });
+            const latest = async () => (await request('/latest', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body
+            })).json();
+            const shared = await latest();
+            const sharedKeys = new Set(shared.targets.map(keyOf));
+            const sharedPending = new Set(selected.filter(card => sharedKeys.has(keyOf(card.target))));
+            for (const target of shared.targets) {
+                const capture = shared.captures.find(item => item.capture_id === target.capture_id);
+                const received = Number(capture?.received_at_ms);
+                if (received > 0) requestedAt.set(keyOf(target), received);
+            }
+            await apply(shared, sharedPending);
+            // Una captura compartida puede seguir en curso. Comprobarla no
+            // crea otra escritura R2 y respeta el mismo límite de tiempo.
+            const pollShared = async polls => {
+                if (signal.aborted || !sharedPending.size || polls >= 3 || performance.now() >= deadline) return;
+                try { await apply(await latest(), sharedPending); }
+                catch (error) { failure(error, sharedPending); return; }
+                if (sharedPending.size) setTimeout(() => void pollShared(polls + 1), 4000);
+            };
+            if (sharedPending.size) setTimeout(() => void pollShared(0), 4000);
+
+            // Si sólo una parte del lote estaba limitada, las demás cajas
+            // siguen teniendo derecho a su captura propia ahora mismo.
+            const missing = selected.filter(card => !sharedKeys.has(keyOf(card.target)) && currentCard(card));
+            if (!missing.length) return;
+            pending = new Set(missing);
+            const response = await request('/requests', {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+                body: JSON.stringify({ targets: missing.map(card => card.target) })
+            });
+            const metadata = await response.clone().json();
+            saveBatch(metadata);
+            const createdAtMs = Date.parse(metadata.created_at) || Date.now();
+            metadata.targets?.forEach(target => requestedAt.set(keyOf(target), createdAtMs));
+            await consume(response, 0);
         }
 
         async function consume(response, polls) {
@@ -254,6 +294,10 @@ export function createThumbnails(notice) {
             return { createdAtMs: createdAtMs || saved?.createdAtMs || 0 };
         } catch (error) {
             if (resume && error.status === 404) forgetBatch();
+            if (!resume && error.status === 429 && !signal.aborted) {
+                try { await reuseRecent(); return { reused: true }; }
+                catch (retryError) { failure(retryError, pending); return; }
+            }
             failure(error, pending);
         }
     }

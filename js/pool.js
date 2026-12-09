@@ -6,7 +6,7 @@
 import { getAccessToken, getUser } from "./session.js";
 import { loadDevices } from "./deviceApi.js";
 
-import { createThumbnails } from "./thumbnails.js?v=R08122026_1306";
+import { createThumbnails } from "./thumbnails.js?v=R09122026_0110";
 
 const thumbnails = createThumbnails(document.getElementById("thumbnailNotice"));
 const preview = '<div class="pool-preview">Sin miniatura</div>';
@@ -396,7 +396,6 @@ async function refresh(manual = false, live = false, changedDeviceUuid = "") {
         else if (changedDeviceUuid) {
             // Es un cambio confirmado por el productor. Sólo se encarga la
             // miniatura de ese equipo; el resto no consume R2 ni D1 extra.
-            lastLivePreviewAt = Date.now();
             await thumbnails.refresh(signal, false, changedDeviceUuid);
         }
         else {
