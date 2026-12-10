@@ -40,6 +40,44 @@ const nativeCount = document.getElementById("poolNativeCount");
 const refreshButton = document.getElementById("poolRefreshButton");
 let draggedPi = null;
 let selectedNativeUuid = "";
+let dragScrollFrame = 0;
+let dragScrollSpeed = 0;
+
+function stopDragScroll() {
+    dragScrollSpeed = 0;
+    if (dragScrollFrame) cancelAnimationFrame(dragScrollFrame);
+    dragScrollFrame = 0;
+}
+
+function dragScrollVelocity(y, top, bottom) {
+    const edge = Math.min(48, (bottom - top) / 3);
+    if (edge <= 0 || y < top || y > bottom) return 0;
+    if (y < top + edge) return -Math.ceil(18 * (top + edge - y) / edge);
+    if (y > bottom - edge) return Math.ceil(18 * (y - (bottom - edge)) / edge);
+    return 0;
+}
+
+function updateDragScroll(event) {
+    if (!draggedPi) return;
+    event.preventDefault();
+    const bounds = nativeVias.getBoundingClientRect();
+    dragScrollSpeed = dragScrollVelocity(event.clientY, bounds.top, bounds.bottom);
+    if (!dragScrollSpeed) { stopDragScroll(); return; }
+    if (dragScrollFrame) return;
+    const step = () => {
+        if (!draggedPi || !dragScrollSpeed) { stopDragScroll(); return; }
+        nativeVias.scrollTop += dragScrollSpeed;
+        dragScrollFrame = requestAnimationFrame(step);
+    };
+    dragScrollFrame = requestAnimationFrame(step);
+}
+
+nativeVias.addEventListener("dragover", updateDragScroll);
+nativeVias.addEventListener("dragleave", event => {
+    if (!event.relatedTarget || !nativeVias.contains(event.relatedTarget)) stopDragScroll();
+});
+nativeVias.addEventListener("drop", stopDragScroll);
+window.addEventListener("blur", stopDragScroll);
 
 if (!user) window.location.href = "login.html";
 
@@ -175,6 +213,7 @@ function renderPis(devices) {
         card.addEventListener("dragend", () => {
             card.classList.remove("dragging");
             draggedPi = null;
+            stopDragScroll();
         });
     });
 }

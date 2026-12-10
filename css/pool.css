@@ -33,7 +33,8 @@
 .pool-native-name { display: block; font-weight: 700; }
 .pool-native-detail { display: block; margin-top: 3px; color: var(--color-text-muted); font-size: .78rem; }
 .pool-native-chevron { color: var(--color-primary); font-size: 1.1rem; }
-.pool-native-vias { display: grid; margin-top: 14px; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 9px; }
+.pool-native-vias { display: grid; margin-top: 14px; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 9px; align-content: start; max-height: min(60vh, 680px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.pool-native-vias:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
 .pool-native-vias > .pool-empty { grid-column: 1 / -1; }
 .pool-native.selected { border-color: var(--color-primary); box-shadow: 0 0 0 1px rgba(47,140,255,.35); }
 .pool-native.selected .pool-native-toggle { background: rgba(47,140,255,.12); }
