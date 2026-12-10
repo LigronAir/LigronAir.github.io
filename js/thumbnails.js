@@ -11,7 +11,7 @@ const labels = {
 
 export function createThumbnails(notice) {
     let controller;
-    let timer;
+    const timers = new Set();
     let cards = new Map();
     const previous = new Map();
     // Una imagen mostrada conserva su URL hasta que la siguiente esté lista.
@@ -22,6 +22,11 @@ export function createThumbnails(notice) {
     const invalidation = new Map();
     let piOffset = 0;
     let boxOffset = 0;
+
+    function schedule(callback, delay) {
+        const timer = setTimeout(() => { timers.delete(timer); callback(); }, delay);
+        timers.add(timer);
+    }
 
     function savedBatch() {
         let value;
@@ -119,7 +124,8 @@ export function createThumbnails(notice) {
 
     function begin() {
         controller?.abort();
-        clearTimeout(timer);
+        for (const timer of timers) clearTimeout(timer);
+        timers.clear();
         controller = new AbortController();
         return controller.signal;
     }
@@ -134,6 +140,7 @@ export function createThumbnails(notice) {
             }
         }
         for (const [key, card] of cards) {
+            if (!oldCards.has(key) && !previous.has(key)) requestedAt.delete(key);
             if (oldCards.get(key)?.node !== card.node) displayed.delete(key);
             if (!card.eligible) {
                 previous.delete(key);
@@ -190,7 +197,10 @@ export function createThumbnails(notice) {
         if (eligible.length > 10) notice.textContent = "Se solicitan hasta 10 destinos por turno, alternando Pi y cajas.";
         const deadline = performance.now() + 30000;
         let pending = new Set(selected);
-        if (!resume) selected.forEach(card => draw(card, labels.PENDING));
+        if (!resume) selected.forEach(card => {
+            requestedAt.set(keyOf(card.target), now);
+            draw(card, labels.PENDING);
+        });
 
         async function request(path, options = {}) {
             const response = await fetch(base + path, {
@@ -279,9 +289,9 @@ export function createThumbnails(notice) {
                 if (signal.aborted || !sharedPending.size || polls >= 3 || performance.now() >= deadline) return;
                 try { await apply(await latest(), sharedPending); }
                 catch (error) { failure(error, sharedPending); return; }
-                if (sharedPending.size) setTimeout(() => void pollShared(polls + 1), 4000);
+                if (sharedPending.size) schedule(() => void pollShared(polls + 1), 4000);
             };
-            if (sharedPending.size) setTimeout(() => void pollShared(0), 4000);
+            if (sharedPending.size) schedule(() => void pollShared(0), 4000);
 
             // Si sólo una parte del lote estaba limitada, las demás cajas
             // siguen teniendo derecho a su captura propia ahora mismo.
@@ -315,7 +325,7 @@ export function createThumbnails(notice) {
             if (signal.aborted || polls === 3) return;
             const delay = polls ? 10000 : 4000;
             if (performance.now() + delay >= deadline) return;
-            timer = setTimeout(async () => {
+            schedule(async () => {
                 if (signal.aborted || performance.now() >= deadline) return;
                 try {
                     await consume(await request("/requests/" + encodeURIComponent(batch.batch_id)), polls + 1);
@@ -364,6 +374,12 @@ export function createThumbnails(notice) {
         begin, bind, refresh,
         resume: signal => refresh(signal, true),
         dispose,
+        nextDelayMs: () => {
+            const eligible = [...cards.values()].filter(card => card.eligible);
+            if (!eligible.length) return THUMBNAIL_INTERVAL_MS;
+            return Math.max(3000, Math.min(THUMBNAIL_INTERVAL_MS, ...eligible.map(card =>
+                (requestedAt.get(keyOf(card.target)) || 0) + THUMBNAIL_INTERVAL_MS - Date.now())));
+        },
         redraw: () => cards.forEach(card => draw(card))
     };
 }

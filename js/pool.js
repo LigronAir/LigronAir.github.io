@@ -7,9 +7,11 @@ import { getAccessToken, getUser } from "./session.js";
 import { loadDevices } from "./deviceApi.js?v=R09122026_0132";
 import { markSnapshotPresence, markHeartbeat, parseLinkTime, receiverLabel } from "./presence.js?v=R09122026_0132";
 
-import { createThumbnails } from "./thumbnails.js?v=R09122026_0142";
+import { createThumbnails } from "./thumbnails.js?v=R10122026_1242";
 
 const thumbnails = createThumbnails(document.getElementById("thumbnailNotice"));
+let thumbnailSignal = thumbnails.begin();
+let statusController;
 const preview = '<div class="pool-preview">Sin miniatura</div>';
 const LIVE_PREVIEW_INTERVAL_MS = 90_000;
 let livePreviewTimer;
@@ -31,10 +33,13 @@ const user = getUser();
 const notice = document.getElementById("poolNotice");
 const piList = document.getElementById("poolPiList");
 const nativeList = document.getElementById("poolNativeList");
+const nativeVias = document.getElementById("poolNativeVias");
+const selectedNativeLabel = document.getElementById("poolSelectedNative");
 const piCount = document.getElementById("poolPiCount");
 const nativeCount = document.getElementById("poolNativeCount");
 const refreshButton = document.getElementById("poolRefreshButton");
 let draggedPi = null;
+let selectedNativeUuid = "";
 
 if (!user) window.location.href = "login.html";
 
@@ -104,10 +109,14 @@ function receiverStatus(receiver) {
 
 function piTelemetry(device) {
     const telemetry = device.runtime_status?.telemetry || {};
+    const system = telemetry.system || {};
+    const network = telemetry.network || {};
     const parts = [];
-    if (telemetry.cpu_percent !== undefined) parts.push(`CPU ${telemetry.cpu_percent}%`);
-    if (telemetry.temperature_c !== undefined) parts.push(`${telemetry.temperature_c} °C`);
-    if (telemetry.network_tx_kbps !== undefined) parts.push(`↑ ${telemetry.network_tx_kbps} kb/s`);
+    if (system.cpu_percent != null) parts.push(`CPU ${system.cpu_percent}%`);
+    if (system.ram_percent != null) parts.push(`RAM ${system.ram_percent}%`);
+    if (system.temperature_c != null) parts.push(`${system.temperature_c} °C`);
+    if (network.upload_kbps != null) parts.push(`↑ ${network.upload_kbps} kb/s`);
+    if (telemetry.sampled_at) parts.push(`Muestra ${telemetry.sampled_at}`);
     if (device.runtime_status?.runtime_state) parts.push(device.runtime_status.runtime_state);
     return parts.length ? parts.join(" · ") : "Telemetría pendiente de la próxima presencia.";
 }
@@ -180,18 +189,20 @@ function receiverOwner(receiver, status) {
 }
 
 function renderNatives(devices) {
-    const expanded = new Set([...nativeList.querySelectorAll(".open")].map(card => card.dataset.nativeCard));
     const natives = devices.filter(isNative);
-    const signature = JSON.stringify(natives.map(native => [native.uuid, native.alias, present(native),
+    if (selectedNativeUuid && !natives.some(native => native.uuid === selectedNativeUuid)) selectedNativeUuid = "";
+    const signature = JSON.stringify([selectedNativeUuid, natives.map(native => [native.uuid, native.alias, present(native),
         native.srt_receivers?.free, (Array.isArray(native.srt_receiver_list) ? native.srt_receiver_list : []).map(receiver => [
             receiver.source_id, receiver.name, receiver.state, receiver.port, receiver.mode,
             receiver.reserved_by_alias, receiver.reserved_by, receiver.host
-        ])]));
+        ])])]);
     if (signature === lastNativeRenderSignature) return;
     lastNativeRenderSignature = signature;
     nativeCount.textContent = String(natives.length);
     if (!natives.length) {
         nativeList.innerHTML = '<div class="pool-empty">No hay LigronAir Native registrados en esta cuenta.</div>';
+        nativeVias.innerHTML = '<div class="pool-empty">No hay receptores disponibles.</div>';
+        selectedNativeLabel.textContent = "Selecciona un Native";
         return;
     }
     nativeList.innerHTML = natives.map((native) => {
@@ -200,7 +211,31 @@ function renderNatives(devices) {
         const summary = online
             ? `${receivers.length} vía(s) publicadas · ${Number(native.srt_receivers?.free || 0)} libre(s)`
             : "Sin presencia: las vías no son operativas";
-        const vias = receivers.map((receiver) => {
+        return `
+            <article class="pool-native ${selectedNativeUuid === native.uuid ? "selected" : ""} ${online ? "" : "offline"}">
+                <button class="pool-native-toggle" type="button" data-native-select="${escapeHtml(native.uuid)}" aria-pressed="${selectedNativeUuid === native.uuid}">
+                    <span><span class="pool-native-name">${escapeHtml(native.alias || "LigronAir Native")}</span><span class="pool-native-detail">${escapeHtml(summary)}</span></span>
+                    <span class="pool-native-chevron">›</span>
+                </button>
+            </article>`;
+    }).join("");
+    nativeList.querySelectorAll("[data-native-select]").forEach(button => {
+        button.addEventListener("click", () => {
+            selectedNativeUuid = button.dataset.nativeSelect;
+            renderCurrentCatalog();
+            refresh(false, false, selectedNativeUuid);
+        });
+    });
+
+    const native = natives.find(item => item.uuid === selectedNativeUuid);
+    selectedNativeLabel.textContent = native?.alias || (native ? "LigronAir Native" : "Selecciona un Native");
+    if (!native) {
+        nativeVias.innerHTML = '<div class="pool-empty">Elige un Native a la derecha para ver sus cajas.</div>';
+        return;
+    }
+    const online = present(native);
+    const receivers = Array.isArray(native.srt_receiver_list) ? native.srt_receiver_list : [];
+    nativeVias.innerHTML = receivers.map((receiver) => {
             const state = receiverStatus(receiver);
             const canDrop = online && (state === "FREE" || state === "RESERVED");
             const owner = receiverOwner(receiver, state);
@@ -213,24 +248,7 @@ function renderNatives(devices) {
                     <div class="pool-via-endpoint">${escapeHtml(receiver.host || "endpoint pendiente")}:${escapeHtml(receiver.port || "—")}</div>
                 </div>`;
         }).join("") || '<div class="pool-empty">Este Native todavía no ha publicado vías SRT.</div>';
-        return `
-            <article class="pool-native ${expanded.has(native.uuid) ? "open" : ""} ${online ? "" : "offline"}" data-native-card="${escapeHtml(native.uuid)}">
-                <button class="pool-native-toggle" type="button" aria-expanded="${expanded.has(native.uuid)}">
-                    <span><span class="pool-native-name">${escapeHtml(native.alias || "LigronAir Native")}</span><span class="pool-native-detail">${escapeHtml(summary)}</span></span>
-                    <span class="pool-native-chevron">⌄</span>
-                </button>
-                <div class="pool-native-vias">${vias}</div>
-            </article>`;
-    }).join("");
-
-    nativeList.querySelectorAll(".pool-native-toggle").forEach((button) => {
-        button.addEventListener("click", () => {
-            const card = button.closest(".pool-native");
-            const open = card.classList.toggle("open");
-            button.setAttribute("aria-expanded", String(open));
-        });
-    });
-    nativeList.querySelectorAll("[data-droppable='true']").forEach((via) => {
+    nativeVias.querySelectorAll("[data-droppable='true']").forEach((via) => {
         via.addEventListener("dragover", (event) => {
             if (!draggedPi) return;
             event.preventDefault();
@@ -304,7 +322,7 @@ function bindThumbnails(devices) {
         entries.push({ target: { kind: "pi", device_uuid: uuid }, alias: catalog.get(uuid)?.alias || "LigronPi", node: card.querySelector(".pool-preview"),
             eligible: available(catalog.get(uuid)) });
     }
-    for (const via of nativeList.querySelectorAll("[data-source-id]")) {
+    for (const via of nativeVias.querySelectorAll("[data-source-id]")) {
         const uuid = via.dataset.nativeUuid;
         const source = Number(via.dataset.sourceId);
         if (!Number.isSafeInteger(source) || source < 0) continue;
@@ -383,15 +401,18 @@ function connectPresenceEvents() {
 function scheduleLivePreview() {
     stopLivePreview();
     if (document.visibilityState !== "visible") return;
-    const elapsed = Date.now() - lastLivePreviewAt;
-    const delay = Math.max(0, LIVE_PREVIEW_INTERVAL_MS - elapsed);
+    // Los destinos pendientes reciben turnos sucesivos, manteniendo el
+    // intervalo mínimo por destino y el máximo de diez por solicitud.
+    const delay = thumbnails.nextDelayMs();
     livePreviewTimer = setTimeout(() => {
         if (document.visibilityState === "visible") refresh(true, true);
     }, delay);
 }
 
 async function refresh(manual = false, live = false, changedDeviceUuid = "") {
-    const signal = thumbnails.begin();
+    statusController?.abort();
+    statusController = new AbortController();
+    const signal = statusController.signal;
     refreshButton.disabled = true;
     try {
         setNotice("Leyendo una fotografía actual de Link…");
@@ -401,24 +422,24 @@ async function refresh(manual = false, live = false, changedDeviceUuid = "") {
         renderCurrentCatalog();
         if (manual) {
             lastLivePreviewAt = Date.now();
-            void thumbnails.refresh(signal);
+            await thumbnails.refresh(thumbnailSignal);
         }
         else if (changedDeviceUuid) {
             // Es un cambio confirmado por el productor. Sólo se encarga la
             // miniatura de ese equipo; el resto no consume R2 ni D1 extra.
-            await thumbnails.refresh(signal, false, changedDeviceUuid);
+            await thumbnails.refresh(thumbnailSignal, false, changedDeviceUuid);
         }
         else {
             // Una recarga recupera el lote existente. Conservamos su hora
             // real para no solicitar otro antes del límite del Worker.
-            const resumed = await thumbnails.resume(signal);
+            const resumed = await thumbnails.resume(thumbnailSignal);
             if (resumed?.createdAtMs) lastLivePreviewAt = resumed.createdAtMs;
             else if (resumed?.missing) {
                 // Primera entrada al Pool: pedir una única fotografía. Si no
                 // hay Pi presente, el WebSocket despertará esta vista cuando
                 // una Pi confirme su estado; el ciclo de 90 s es respaldo.
                 lastLivePreviewAt = Date.now();
-                void thumbnails.refresh(signal);
+                await thumbnails.refresh(thumbnailSignal);
             }
         }
         setNotice(live
@@ -442,7 +463,7 @@ window.addEventListener("pagehide", () => {
     stopPresenceEvents();
     thumbnails.dispose();
 });
-window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
+window.addEventListener("pageshow", event => { if (event.persisted) { thumbnailSignal = thumbnails.begin(); refresh(); } });
 document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
         scheduleLivePreview();

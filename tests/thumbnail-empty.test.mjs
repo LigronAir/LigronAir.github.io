@@ -138,3 +138,30 @@ test('una imagen que se termina de cargar no resucita una caja ya liberada', asy
         thumbs.dispose();
     }
 });
+
+test('solicita un segundo lote sin esperar 90 segundos y respeta el límite por destino', async () => {
+    const thumbs = createThumbnails({ textContent: '' });
+    const cards = Array.from({ length: 15 }, (_, i) => ({
+        ...card(true), target: { ...target, source_id: i + 1 }
+    }));
+    thumbs.bind(cards);
+    const seen = [];
+    globalThis.fetch = async (url, options = {}) => {
+        if (url.endsWith('/image')) return jpeg();
+        const targets = JSON.parse(options.body).targets;
+        seen.push(targets.map(item => item.source_id));
+        return new Response(JSON.stringify({ batch_id: 'batch-' + seen.length,
+            created_at: new Date().toISOString(),
+            targets: targets.map(item => ({ ...item, capture_id: 'image-' + item.source_id })),
+            captures: targets.map(item => ({ capture_id: 'image-' + item.source_id, state: 'READY' })) }));
+    };
+    const signal = thumbs.begin();
+    await thumbs.refresh(signal);
+    assert.equal(seen[0].length, 10);
+    assert.equal(thumbs.nextDelayMs(), 3000);
+    await thumbs.refresh(signal);
+    assert.equal(seen[1].length, 5);
+    assert.equal(new Set(seen.flat()).size, 15);
+    assert.ok(thumbs.nextDelayMs() > 80000);
+    thumbs.dispose();
+});
