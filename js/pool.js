@@ -146,6 +146,7 @@ function receiverStatus(receiver) {
 }
 
 function piTelemetry(device) {
+    if (!present(device)) return "Sin telemetría actual · equipo sin presencia.";
     const telemetry = device.runtime_status?.telemetry || {};
     const system = telemetry.system || {};
     const network = telemetry.network || {};
@@ -160,6 +161,7 @@ function piTelemetry(device) {
 }
 
 function piRoute(device) {
+    if (!present(device)) return "Sin presencia · no disponible para ser reclamada.";
     const runtime = device.runtime_status;
     if (!runtime?.target_label) return "Disponible para ser reclamada desde Pool.";
     const targetUuid = String(runtime.target_device_uuid || "").trim();
@@ -275,7 +277,7 @@ function renderNatives(devices) {
     const online = present(native);
     const receivers = Array.isArray(native.srt_receiver_list) ? native.srt_receiver_list : [];
     nativeVias.innerHTML = receivers.map((receiver) => {
-            const state = receiverStatus(receiver);
+            const state = online ? receiverStatus(receiver) : "OFFLINE";
             const canDrop = online && (state === "FREE" || state === "RESERVED");
             const owner = receiverOwner(receiver, state);
             return `
