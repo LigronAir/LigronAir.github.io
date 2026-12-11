@@ -4,6 +4,7 @@
 // ==========================================================
 
 import { getUser } from "./session.js";
+import { installVisibleRefresh } from "./visibleRefresh.js";
 import { openDeviceRegisterDialog } from "./deviceRegister.js";
 import {
     loadDevices,
@@ -1149,13 +1150,9 @@ async function refreshDashboard() {
 refreshDashboard();
 
 // ### FIX
-setInterval(
-    refreshDashboard,
-    // El dashboard es una vista informativa: los cambios importantes ya
-    // refrescan por evento/botón. Un minuto evita que varias pestañas gasten
-    // lecturas D1 sólo para repintar la misma fotografía.
-    60000
-);
+// La pestaña oculta no necesita seguir descargando toda la fotografía.
+// Al volver al primer plano se actualiza sin esperar al siguiente minuto.
+installVisibleRefresh(document, refreshDashboard);
 
 window.addEventListener(
     "devicesChanged",
