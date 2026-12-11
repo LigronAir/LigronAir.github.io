@@ -4,7 +4,7 @@
 // ==========================================================
 
 import { getUser } from "./session.js";
-import { installVisibleRefresh } from "./visibleRefresh.js?v=R11122026_0125";
+import { installVisibleRefresh } from "./visibleRefresh.js?v=R11122026_0127";
 import { openDeviceRegisterDialog } from "./deviceRegister.js";
 import {
     loadDevices,
