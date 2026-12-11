@@ -1,3 +1,4 @@
+import { deviceDisplayAlias } from "./deviceDisplay.js?v=R11122026_0235";
 // ==========================================================
 // LigronLink
 // Home
@@ -936,7 +937,7 @@ function renderDevices(devices) {
 
                 <span class="device-main-alias">
 
-                    ${escapeHtml(device.alias || "Sin alias")}
+                    ${escapeHtml(deviceDisplayAlias(device))}
 
                 </span>
 

@@ -1,3 +1,4 @@
+import { deviceDisplayAlias } from "./deviceDisplay.js?v=R11122026_0235";
 // ==========================================================
 // LigronLink · Pool
 // Snapshot/manual refresh. It deliberately does not poll D1.
@@ -191,7 +192,7 @@ function renderPis(devices) {
     }
     piList.innerHTML = pis.map((pi) => {
         const online = present(pi);
-        const alias = escapeHtml(pi.alias || "LigronPi");
+        const alias = escapeHtml(deviceDisplayAlias(pi));
         return `
             <article class="pool-pi ${online ? "" : "offline"}" data-pi-uuid="${escapeHtml(pi.uuid)}" draggable="${online ? "true" : "false"}">
                 ${preview}
